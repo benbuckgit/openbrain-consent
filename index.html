@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open Brain - authorize</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; max-width: 30rem; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.5; }
+  h1 { font-size: 1.35rem; }
+  label { display: block; margin: 0.75rem 0; }
+  input { display: block; width: 100%; padding: 0.55rem; margin-top: 0.25rem; box-sizing: border-box; font-size: 1rem; }
+  button { padding: 0.55rem 1rem; font-size: 1rem; cursor: pointer; border-radius: 0.4rem; border: 1px solid #8888; background: #f4f4f4; }
+  button.primary { background: #16a34a; color: #fff; border-color: #15803d; }
+  button.danger { background: #dc2626; color: #fff; border-color: #b91c1c; }
+  .actions { margin-top: 1.25rem; display: flex; gap: 0.75rem; }
+  .ok { color: #15803d; }
+  .warn { color: #b91c1c; font-weight: 600; }
+  .err { color: #b91c1c; }
+  pre { background: #8881; padding: 0.75rem; overflow-x: auto; border-radius: 0.4rem; font-size: 0.8rem; }
+  details { margin-top: 1rem; }
+</style>
+</head>
+<body>
+<div id="app">Loading...</div>
+<script>window.__CFG__ = { url: "https://cohiauqqdktulkoowmsn.supabase.co", key: "sb_publishable_nMkJhs-GN4lDJ5ACXZffmA_guIA_Ofk" };</script>
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const supabase = createClient(window.__CFG__.url, window.__CFG__.key);
+const authorizationId = new URLSearchParams(location.search).get("authorization_id");
+const app = document.getElementById("app");
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+  });
+}
+
+async function main() {
+  if (!authorizationId) {
+    app.innerHTML = "<h1>Open Brain authorize</h1><p>This page is reached automatically during an OAuth sign-in. There is nothing to do here directly. (If you are seeing this, the page is deployed correctly.)</p>";
+    return;
+  }
+  const sessionRes = await supabase.auth.getSession();
+  if (!sessionRes.data.session) { renderLogin(); return; }
+  renderConsent();
+}
+
+function renderLogin(msg) {
+  app.innerHTML =
+    "<h1>Sign in to Open Brain</h1>" +
+    (msg ? "<p class='err'>" + esc(msg) + "</p>" : "") +
+    "<form id='login'>" +
+    "<label>Email<input type='email' id='email' autocomplete='username'></label>" +
+    "<label>Password<input type='password' id='password' autocomplete='current-password'></label>" +
+    "<button type='submit' class='primary'>Sign in</button></form>";
+  document.getElementById("login").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const { error } = await supabase.auth.signInWithPassword({ email: email, password: password });
+    if (error) { renderLogin(error.message); return; }
+    renderConsent();
+  });
+}
+
+async function renderConsent() {
+  app.innerHTML = "<p>Loading authorization...</p>";
+  const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+  if (error) { app.innerHTML = "<h1>Error</h1><p class='err'>" + esc(error.message) + "</p>"; return; }
+
+  const detailsStr = JSON.stringify(data, null, 2);
+  const isClaude =
+    detailsStr.includes("claude.ai/api/mcp/auth_callback") ||
+    detailsStr.includes("localhost") ||
+    detailsStr.includes("127.0.0.1");
+
+  let html = "<h1>Authorize access</h1><p>An application is requesting access to your Open Brain.</p>";
+  html += isClaude
+    ? "<p class='ok'>Recognised Claude client (redirect target checks out).</p>"
+    : "<p class='warn'>WARNING: this client redirect target is not a recognised Claude callback. Approving could send a token for your data to an unknown destination. Only approve if you are certain what this is.</p>";
+  html += "<details open><summary>Request details</summary><pre>" + esc(detailsStr) + "</pre></details>";
+  html += "<div class='actions'><button id='deny'>Deny</button>" +
+    "<button id='approve' class='" + (isClaude ? "primary" : "danger") + "'>" +
+    (isClaude ? "Approve" : "Approve anyway") + "</button></div>";
+  app.innerHTML = html;
+
+  document.getElementById("deny").addEventListener("click", function () {
+    app.innerHTML = "<h1>Denied</h1><p>No access was granted. You can close this window.</p>";
+  });
+  document.getElementById("approve").addEventListener("click", async function () {
+    const { data: appr, error: aerr } = await supabase.auth.oauth.approveAuthorization(authorizationId);
+    if (aerr) { app.innerHTML = "<h1>Error</h1><p class='err'>" + esc(aerr.message) + "</p>"; return; }
+    if (appr && appr.redirect_url) { location.href = appr.redirect_url; return; }
+    app.innerHTML = "<h1>Approved</h1><pre>" + esc(JSON.stringify(appr, null, 2)) + "</pre>";
+  });
+}
+
+main().catch(function (e) {
+  app.innerHTML = "<h1>Error</h1><pre>" + esc((e && e.message) || String(e)) + "</pre>";
+});
+</script>
+</body>
+</html>
